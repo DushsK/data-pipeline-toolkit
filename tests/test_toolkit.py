@@ -1,9 +1,11 @@
 """Tests for data_pipeline_toolkit. Run: python3 -m unittest discover -s tests -v"""
 
+import io
 import json
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
 from datetime import date
 from pathlib import Path
 
@@ -260,6 +262,46 @@ class TestCli(unittest.TestCase):
                 cli_main(["dedupe", str(src), str(out_csv), "--keys", "id"]), 0)
             self.assertEqual(len(read_csv(out_csv)), 2)
             self.assertEqual(cli_main(["value-counts", str(src), "id"]), 0)
+
+    def _value_counts(self, src, *options):
+        output = io.StringIO()
+        with redirect_stdout(output):
+            self.assertEqual(cli_main(["value-counts", str(src), "status", *options]), 0)
+        return json.loads(output.getvalue())
+
+    def test_value_counts_top_and_percentages(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "in.json"
+            write_json([{"status": value} for value in
+                        ("rare", "common", "second", "common", "second", "common")], src)
+            counts = self._value_counts(src, "--top", "2")
+            self.assertEqual(list(counts.items()), [("common", 3), ("second", 2)])
+            result = self._value_counts(src, "--top", "2", "--percentages")
+            self.assertEqual(list(result), ["common", "second"])
+            self.assertEqual(result, {
+                "common": {"count": 3, "percentage": 50.0},
+                "second": {"count": 2, "percentage": 33.33},
+            })
+
+    def test_value_counts_missing_and_empty(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "in.json"
+            write_json([{}, {"status": None}, {"status": ""}, {"status": "ok"}], src)
+            self.assertEqual(self._value_counts(src, "--percentages"), {
+                "None": {"count": 2, "percentage": 50.0},
+                "": {"count": 1, "percentage": 25.0},
+                "ok": {"count": 1, "percentage": 25.0},
+            })
+            write_json([], src)
+            self.assertEqual(self._value_counts(src, "--percentages"), {})
+
+    def test_value_counts_rejects_negative_top(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "in.json"
+            write_json([{"status": "ok"}], src)
+            with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as exc:
+                cli_main(["value-counts", str(src), "status", "--top", "-1"])
+            self.assertEqual(exc.exception.code, 2)
 
 
 if __name__ == "__main__":

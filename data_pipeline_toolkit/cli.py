@@ -72,7 +72,15 @@ def cmd_dedupe(args: argparse.Namespace) -> int:
 def cmd_value_counts(args: argparse.Namespace) -> int:
     rows = _read(args.input)
     counts = Counter(str(r.get(args.column)) for r in rows)
-    print(json.dumps(dict(counts.most_common(args.top)), indent=2))
+    top = counts.most_common(args.top)
+    if args.percentages:
+        # Use all input rows, not just the displayed top values.
+        result = {value: {"count": count,
+                          "percentage": round(100 * count / len(rows), 2)}
+                  for value, count in top}
+    else:
+        result = dict(top)
+    print(json.dumps(result, indent=2))
     return 0
 
 
@@ -84,6 +92,16 @@ def cmd_load(args: argparse.Namespace) -> int:
                        primary_key=keys, reject_path=args.rejects)
     print(f"load {args.input} -> {args.db}.{args.table}: {result.summary()}")
     return 0
+
+
+def _nonnegative_int(value: str) -> int:
+    try:
+        number = int(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError("expected a non-negative integer") from exc
+    if number < 0:
+        raise argparse.ArgumentTypeError("expected a non-negative integer")
+    return number
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -110,7 +128,10 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("value-counts", help="count values in a column")
     p.add_argument("input")
     p.add_argument("column")
-    p.add_argument("--top", type=int, default=10)
+    p.add_argument("--top", type=_nonnegative_int, default=10,
+                   help="maximum values to show, highest count first (default: 10)")
+    p.add_argument("--percentages", action="store_true",
+                   help="include percentage of all input rows alongside each count")
     p.set_defaults(func=cmd_value_counts)
 
     p = sub.add_parser("load", help="load CSV/JSON rows into a SQLite table")
