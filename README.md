@@ -23,7 +23,8 @@ reporting), reimplemented in plain Python.
   checks; collects every problem instead of failing on the first.
 - **Data quality** (`quality.py`) — null checks, duplicate-key checks,
   numeric range checks, referential-integrity checks against a
-  reference set, and minimum row-count checks, returned as one report.
+  reference set, minimum row-count checks, date freshness and
+  allowed-value distribution checks, returned as one report.
 - **Transformations** (`transform.py`) — dedupe (keep first/last),
   type casting with raise-or-null error modes, multi-format date
   parsing, column renaming, filtering, derived columns, trimming,
@@ -94,6 +95,29 @@ customers, and writes `examples/output/orders_clean.csv`):
 ```bash
 python3 examples/demo_pipeline.py
 ```
+
+To check that a feed is up to date and uses expected status values:
+
+```python
+from data_pipeline_toolkit import run_quality_checks
+
+rows = [{"loaded_on": "2026-12-24", "status": "ready"}]
+report = run_quality_checks(
+    rows,
+    freshness={"loaded_on": 3},
+    as_of="2026-12-26",
+    allowed_values={"status": ["ready", "pending"]},
+)
+print(report.summary())  # OK: 1 rows, no quality findings
+```
+
+Freshness compares the newest usable date to an explicit as-of date,
+using calendar days (the maximum age is inclusive). Date and datetime
+objects or YYYY-MM-DD strings are accepted; invalid or future dates and
+a column with no usable date are findings. Allowed-value checks report
+unexpected values with their occurrence counts. Both checks ignore
+null/blank values; use `not_null_columns` to enforce completeness.
+The same options work with `Pipeline.with_quality_checks(...)`.
 
 Run the tests:
 
