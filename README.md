@@ -23,7 +23,8 @@ reporting), reimplemented in plain Python.
   checks; collects every problem instead of failing on the first.
 - **Data quality** (`quality.py`) — null checks, duplicate-key checks,
   numeric range checks, referential-integrity checks against a
-  reference set, and minimum row-count checks, returned as one report.
+  reference set, minimum row-count checks, date freshness and
+  allowed-value distribution checks, returned as one report.
 - **Transformations** (`transform.py`) — dedupe (keep first/last),
   type casting with raise-or-null error modes, multi-format date
   parsing, column renaming, filtering, derived columns, trimming,
@@ -94,6 +95,29 @@ customers, and writes `examples/output/orders_clean.csv`):
 ```bash
 python3 examples/demo_pipeline.py
 ```
+
+To check that a feed is up to date and uses expected status values:
+
+```python
+from data_pipeline_toolkit import run_quality_checks
+
+rows = [{"loaded_on": "2026-12-24", "status": "ready"}]
+report = run_quality_checks(
+    rows,
+    freshness={"loaded_on": 3},
+    as_of="2026-12-26",
+    allowed_values={"status": ["ready", "pending"]},
+)
+print(report.summary())  # OK: 1 rows, no quality findings
+```
+
+Freshness compares the newest usable date to an explicit as-of date,
+using calendar days (the maximum age is inclusive). Date and datetime
+objects or YYYY-MM-DD strings are accepted; invalid or future dates and
+a column with no usable date are findings. Allowed-value checks report
+unexpected values with their occurrence counts. Both checks ignore
+null/blank values; use `not_null_columns` to enforce completeness.
+The same options work with `Pipeline.with_quality_checks(...)`.
 
 Run the tests:
 
@@ -182,6 +206,84 @@ fields raise `ValueError` when loading the configuration. No Python code
 from the configuration is evaluated. The returned `Pipeline` can also
 be chained with `.with_schema()`, `.with_quality_checks()` or
 `.load_to_sqlite()` like a manually constructed pipeline.
+### Schema validation errors
+
+`validate_rows` checks every row and collects all problems instead of stopping at the first error:
+
+```python
+from data_pipeline_toolkit import Column, Schema, cast_types, read_csv, validate_rows
+
+rows = read_csv("sample_data/orders.csv")
+rows = cast_types(rows, {"order_id": "int", "amount": "float"}, on_error="null")
+
+schema = Schema([
+    Column("order_id", "int", nullable=False, unique=True),
+    Column("customer_id", "str", nullable=False, pattern=r"C\d{3}"),
+    Column("order_date", "str", nullable=False),
+    Column("amount", "float", nullable=False, min_value=0),
+    Column("status", "str", allowed_values=["pending", "shipped", "delivered", "cancelled"]),
+])
+
+for err in validate_rows(rows, schema):
+    print(err)
+```
+
+Output:
+
+```text
+row 5, column 'order_id': duplicate value 1005 for unique column
+row 6, column 'amount': null value not allowed
+```
+
+### SQLite load with reject CSV
+
+`load_rows` validates rows before loading, writes invalid rows to a CSV with a `_reject_reason` column, and reports inserted, updated, and rejected counts:
+
+```python
+import tempfile
+from pathlib import Path
+from data_pipeline_toolkit import Column, Schema, cast_types, load_rows, read_csv
+
+rows = read_csv("sample_data/orders.csv")
+rows = cast_types(rows, {"order_id": "int", "amount": "float"}, on_error="null")
+
+schema = Schema([
+    Column("order_id", "int", nullable=False, unique=True),
+    Column("customer_id", "str", nullable=False, pattern=r"C\d{3}"),
+    Column("order_date", "str", nullable=False),
+    Column("amount", "float", nullable=False, min_value=0),
+    Column("status", "str", allowed_values=["pending", "shipped", "delivered", "cancelled"]),
+])
+
+with tempfile.TemporaryDirectory() as tmp:
+    db = Path(tmp) / "orders.db"
+    rejects = Path(tmp) / "rejects.csv"
+
+    first = load_rows(db, "orders", rows, schema=schema, primary_key="order_id", reject_path=rejects)
+    print("First load:", first.summary())
+    print(rejects.read_text(encoding="utf-8").strip())
+
+    # Upsert an existing order (1001) and pass one invalid row (1011)
+    update_batch = [
+        {"order_id": 1001, "customer_id": "C001", "order_date": "2026-12-01", "amount": 1599.0, "status": "delivered"},
+        {"order_id": 1011, "customer_id": "C007", "order_date": "2026-12-12", "amount": -50.0, "status": "pending"},
+    ]
+    second = load_rows(db, "orders", update_batch, schema=schema, primary_key="order_id", reject_path=rejects)
+    print("Second load:", second.summary())
+    print(rejects.read_text(encoding="utf-8").strip())
+```
+
+Output (paths in `rejects -> ...` vary per run):
+
+```text
+First load: inserted=9 updated=0 rejected=2 rejects -> /tmp/<dir>/rejects.csv
+order_id,customer_id,order_date,amount,status,_reject_reason
+1005,C002,2026-12-05,1799.25,delivered,order_id: duplicate value 1005 for unique column
+1006,C004,2026-12-06,,pending,amount: null value not allowed
+Second load: inserted=0 updated=1 rejected=1 rejects -> /tmp/<dir>/rejects.csv
+order_id,customer_id,order_date,amount,status,_reject_reason
+1011,C007,2026-12-12,-50.0,pending,amount: value -50.0 below minimum 0
+```
 
 ## Roadmap
 
