@@ -143,6 +143,85 @@ result = (
 print(result.summary())
 ```
 
+### Schema validation errors
+
+`validate_rows` checks every row and collects all problems instead of stopping at the first error:
+
+```python
+from data_pipeline_toolkit import Column, Schema, cast_types, read_csv, validate_rows
+
+rows = read_csv("sample_data/orders.csv")
+rows = cast_types(rows, {"order_id": "int", "amount": "float"}, on_error="null")
+
+schema = Schema([
+    Column("order_id", "int", nullable=False, unique=True),
+    Column("customer_id", "str", nullable=False, pattern=r"C\d{3}"),
+    Column("order_date", "str", nullable=False),
+    Column("amount", "float", nullable=False, min_value=0),
+    Column("status", "str", allowed_values=["pending", "shipped", "delivered", "cancelled"]),
+])
+
+for err in validate_rows(rows, schema):
+    print(err)
+```
+
+Output:
+
+```text
+row 5, column 'order_id': duplicate value 1005 for unique column
+row 6, column 'amount': null value not allowed
+```
+
+### SQLite load with reject CSV
+
+`load_rows` validates rows before loading, writes invalid rows to a CSV with a `_reject_reason` column, and reports inserted, updated, and rejected counts:
+
+```python
+import tempfile
+from pathlib import Path
+from data_pipeline_toolkit import Column, Schema, cast_types, load_rows, read_csv
+
+rows = read_csv("sample_data/orders.csv")
+rows = cast_types(rows, {"order_id": "int", "amount": "float"}, on_error="null")
+
+schema = Schema([
+    Column("order_id", "int", nullable=False, unique=True),
+    Column("customer_id", "str", nullable=False, pattern=r"C\d{3}"),
+    Column("order_date", "str", nullable=False),
+    Column("amount", "float", nullable=False, min_value=0),
+    Column("status", "str", allowed_values=["pending", "shipped", "delivered", "cancelled"]),
+])
+
+with tempfile.TemporaryDirectory() as tmp:
+    db = Path(tmp) / "orders.db"
+    rejects = Path(tmp) / "rejects.csv"
+
+    first = load_rows(db, "orders", rows, schema=schema, primary_key="order_id", reject_path=rejects)
+    print("First load:", first.summary())
+    print(rejects.read_text(encoding="utf-8").strip())
+
+    # Upsert an existing order (1001) and pass one invalid row (1011)
+    update_batch = [
+        {"order_id": 1001, "customer_id": "C001", "order_date": "2026-12-01", "amount": 1599.0, "status": "delivered"},
+        {"order_id": 1011, "customer_id": "C007", "order_date": "2026-12-12", "amount": -50.0, "status": "pending"},
+    ]
+    second = load_rows(db, "orders", update_batch, schema=schema, primary_key="order_id", reject_path=rejects)
+    print("Second load:", second.summary())
+    print(rejects.read_text(encoding="utf-8").strip())
+```
+
+Output (paths in `rejects -> ...` vary per run):
+
+```text
+First load: inserted=9 updated=0 rejected=2 rejects -> /tmp/<dir>/rejects.csv
+order_id,customer_id,order_date,amount,status,_reject_reason
+1005,C002,2026-12-05,1799.25,delivered,order_id: duplicate value 1005 for unique column
+1006,C004,2026-12-06,,pending,amount: null value not allowed
+Second load: inserted=0 updated=1 rejected=1 rejects -> /tmp/<dir>/rejects.csv
+order_id,customer_id,order_date,amount,status,_reject_reason
+1011,C007,2026-12-12,-50.0,pending,amount: value -50.0 below minimum 0
+```
+
 ## Roadmap
 
 - [x] SQLite load target (create table from schema, insert, upsert)
