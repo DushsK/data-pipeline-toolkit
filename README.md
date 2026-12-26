@@ -53,8 +53,9 @@ reporting), reimplemented in plain Python.
   `value-counts` and `load` (into SQLite, with optional upsert key
   and reject file) commands over CSV/JSON files.
 
-Only the Python standard library is used (Python 3.10+), so it runs
-anywhere without installing dependencies.
+The core uses only the Python standard library (Python 3.10+), so it
+runs without installing dependencies. Pandas is optional and is only
+imported when an adapter function is called.
 
 ## Project structure
 
@@ -66,6 +67,7 @@ data-pipeline-toolkit/
 │   ├── cli.py
 │   ├── config.py
 │   ├── ingestion.py
+│   ├── pandas_adapter.py   # optional, lazy pandas import
 │   ├── pipeline.py
 │   ├── quality.py
 │   ├── schema.py
@@ -285,13 +287,39 @@ order_id,customer_id,order_date,amount,status,_reject_reason
 1011,C007,2026-12-12,-50.0,pending,amount: value -50.0 below minimum 0
 ```
 
+### Optional pandas adapter
+
+If you already work with pandas DataFrames, the adapter lets you move
+between DataFrames and the toolkit's row dictionaries. Install pandas
+only if you need these functions:
+
+```bash
+python3 -m pip install pandas
+```
+
+```python
+from data_pipeline_toolkit import rows_to_dataframe, dataframe_to_rows
+
+rows = [{"id": 1, "amount": 10.5}, {"id": 2, "amount": 20.0}]
+frame = rows_to_dataframe(rows)
+filtered = frame[frame["amount"] > 15]
+print(dataframe_to_rows(filtered))  # [{"id": 2, "amount": 20.0}]
+```
+
+Conversions use pandas' normal dtype inference and records conversion,
+so missing values may use pandas' missing-value representations.
+The DataFrame index is not included in the returned rows. If pandas
+is not installed, calling either adapter function raises an ImportError
+with installation instructions. All other toolkit functions remain
+available, and pandas-specific conversion tests are skipped.
+
 ## Roadmap
 
 - [x] SQLite load target (create table from schema, insert, upsert)
 - [x] Reject-file output: rows that fail validation written separately
 - [x] Aggregation helpers (group-by sum/count/average)
 - [x] Config-driven pipeline definition from a JSON file
-- [ ] Optional pandas adapter for larger files
+- [x] Optional pandas adapter for larger files
 
 ## License
 

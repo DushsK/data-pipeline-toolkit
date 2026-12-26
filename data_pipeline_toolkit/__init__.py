@@ -15,6 +15,7 @@ from .watermark import WatermarkStore
 from .sqlite_target import LoadResult, create_table, load_rows, write_rejects
 from .pipeline import Pipeline, PipelineResult
 from .config import load_pipeline_config
+from .pandas_adapter import rows_to_dataframe, dataframe_to_rows
 
 __version__ = "0.2.0"
 
@@ -27,5 +28,6 @@ __all__ = [
     "SelectQuery", "build_insert", "quote_identifier",
     "WatermarkStore", "LoadResult", "create_table", "load_rows", "write_rejects",
     "Pipeline", "PipelineResult", "load_pipeline_config",
+    "rows_to_dataframe", "dataframe_to_rows",
     "__version__",
 ]
