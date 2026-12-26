@@ -14,6 +14,7 @@ from .sql_builder import SelectQuery, build_insert, quote_identifier
 from .watermark import WatermarkStore
 from .sqlite_target import LoadResult, create_table, load_rows, write_rejects
 from .pipeline import Pipeline, PipelineResult
+from .config import load_pipeline_config
 
 __version__ = "0.2.0"
 
@@ -25,6 +26,6 @@ __all__ = [
     "group_by_aggregate",
     "SelectQuery", "build_insert", "quote_identifier",
     "WatermarkStore", "LoadResult", "create_table", "load_rows", "write_rejects",
-    "Pipeline", "PipelineResult",
+    "Pipeline", "PipelineResult", "load_pipeline_config",
     "__version__",
 ]
