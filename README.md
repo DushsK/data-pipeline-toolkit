@@ -48,7 +48,7 @@ reporting), reimplemented in plain Python.
   and reports success/failure.
 - **Config & logging** (`config.py`) — layered config
   (defaults < JSON file < `DPT_` environment variables) and a
-  consistently formatted logger.
+  consistently formatted logger and a JSON-driven pipeline loader.
 - **CLI** (`cli.py`) — `profile`, `convert`, `dedupe`,
   `value-counts` and `load` (into SQLite, with optional upsert key
   and reject file) commands over CSV/JSON files.
@@ -167,6 +167,45 @@ result = (
 print(result.summary())
 ```
 
+### Define transformations in JSON
+
+Save this as `pipeline.json`:
+
+```json
+{
+  "name": "orders",
+  "steps": [
+    {"op": "trim"},
+    {"op": "cast_types", "casts": {"order_id": "int", "amount": "float"}, "on_error": "null"},
+    {"op": "dedupe", "key_columns": ["order_id"], "keep": "last"},
+    {"op": "rename_columns", "mapping": {"amount": "order_amount"}}
+  ]
+}
+```
+
+```python
+from data_pipeline_toolkit import load_pipeline_config, read_csv
+
+pipeline = load_pipeline_config("pipeline.json")
+result = pipeline.run(read_csv("sample_data/orders.csv"))
+print(result.summary())
+```
+
+Steps run in the specified order. Supported operations and parameters:
+
+| Operation | Parameters |
+|---|---|
+| `trim` | None; strips all string values. |
+| `cast_types` | `casts` (required column-to-type object); `on_error` (`"raise"` by default or `"null"`). |
+| `dedupe` | `key_columns` (array of column names; omitted/null/empty means whole rows); `keep` (`"first"` by default or `"last"`). |
+| `rename_columns` | `mapping` (required old-to-new column name object). |
+
+`name` is optional (defaults to `"pipeline"`); `steps` is required and
+may be empty. Unknown operations, invalid parameters and unexpected
+fields raise `ValueError` when loading the configuration. No Python code
+from the configuration is evaluated. The returned `Pipeline` can also
+be chained with `.with_schema()`, `.with_quality_checks()` or
+`.load_to_sqlite()` like a manually constructed pipeline.
 ### Schema validation errors
 
 `validate_rows` checks every row and collects all problems instead of stopping at the first error:
@@ -251,7 +290,7 @@ order_id,customer_id,order_date,amount,status,_reject_reason
 - [x] SQLite load target (create table from schema, insert, upsert)
 - [x] Reject-file output: rows that fail validation written separately
 - [x] Aggregation helpers (group-by sum/count/average)
-- [ ] Config-driven pipeline definition from a JSON file
+- [x] Config-driven pipeline definition from a JSON file
 - [ ] Optional pandas adapter for larger files
 
 ## License
