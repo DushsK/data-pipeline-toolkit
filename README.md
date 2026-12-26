@@ -110,8 +110,21 @@ python3 -m data_pipeline_toolkit profile sample_data/orders.csv
 python3 -m data_pipeline_toolkit convert sample_data/orders.csv orders.json
 python3 -m data_pipeline_toolkit dedupe sample_data/orders.csv clean.csv --keys order_id
 python3 -m data_pipeline_toolkit value-counts sample_data/orders.csv status
+python3 -m data_pipeline_toolkit value-counts sample_data/orders.csv status --top 3 --percentages
 python3 -m data_pipeline_toolkit load sample_data/orders.csv app.db orders --primary-key order_id --rejects rejects.csv
 ```
+
+`value-counts` prints a JSON object in descending count order (ties keep
+their first-seen order). By default it shows up to 10 values with integer
+counts; use `--top N` to change the limit (0 shows an empty object).
+`--percentages` keeps the JSON output script-friendly and replaces each
+integer with an object containing `count` and `percentage`. Percentages
+are numeric values on the 0–100 scale, rounded to two decimal places,
+using **all** input rows even when only the top values are shown.
+Missing keys and JSON nulls are counted under the string `"None"`;
+empty strings (including blank CSV cells) have their own `""` key.
+As with the count-only output, keys are stringified, so a literal
+`"None"` is grouped with missing values. An empty input produces `{}`.
 
 Use it as a library:
 
