@@ -1,5 +1,7 @@
 # Data Pipeline Toolkit
 
+[![tests](https://github.com/Vivekbhamboo7/data-pipeline-toolkit/actions/workflows/tests.yml/badge.svg)](https://github.com/Vivekbhamboo7/data-pipeline-toolkit/actions/workflows/tests.yml)
+
 A personal Python ETL utility library by **Vivek Bhamboo**, started in
 **December 2026**. It packages the small, reusable pieces of data
 engineering work — ingestion, schema validation, data-quality checks,
