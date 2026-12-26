@@ -150,6 +150,12 @@ empty strings (including blank CSV cells) have their own `""` key.
 As with the count-only output, keys are stringified, so a literal
 `"None"` is grouped with missing values. An empty input produces `{}`.
 
+Use `--format table` for aligned text columns instead. It shows the same
+values, counts and order, with a percentage column when `--percentages`
+is supplied. Unusual values are JSON-quoted/escaped to stay on one line;
+an empty input or `--top 0` prints only the header. The default JSON
+format is unchanged.
+
 Use it as a library:
 
 ```python

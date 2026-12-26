@@ -2,6 +2,7 @@
 
 import io
 import json
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -302,6 +303,104 @@ class TestCli(unittest.TestCase):
             with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as exc:
                 cli_main(["value-counts", str(src), "status", "--top", "-1"])
             self.assertEqual(exc.exception.code, 2)
+
+    def _run_value_counts_cli(self, src, *options):
+        return subprocess.run(
+            [sys.executable, "-m", "data_pipeline_toolkit", "value-counts",
+             str(src), "status", *options],
+            cwd=Path(__file__).resolve().parents[1],
+            capture_output=True, check=False, timeout=10,
+        )
+
+    def test_value_counts_cli_json_default_unchanged(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "in.json"
+            write_json([{"status": value} for value in
+                        ("rare", "common", "second", "common", "second", "common")], src)
+            cases = [
+                ((), {"common": 3, "second": 2, "rare": 1}),
+                (("--top", "2", "--percentages"), {
+                    "common": {"count": 3, "percentage": 50.0},
+                    "second": {"count": 2, "percentage": 33.33},
+                }),
+            ]
+            for options, expected in cases:
+                with self.subTest(options=options):
+                    default = self._run_value_counts_cli(src, *options)
+                    explicit = self._run_value_counts_cli(src, *options, "--format", "json")
+                    self.assertEqual(default.returncode, 0, default.stderr)
+                    self.assertEqual(explicit.returncode, 0, explicit.stderr)
+                    self.assertEqual(default.stderr, b"")
+                    self.assertEqual(explicit.stderr, b"")
+                    self.assertEqual(default.stdout, explicit.stdout)
+                    self.assertEqual(default.stdout.splitlines(),
+                                     json.dumps(expected, indent=2).encode("ascii").splitlines())
+
+    def test_value_counts_cli_table_top_and_percentages(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "in.json"
+            write_json([{"status": value} for value in
+                        ("rare", "common", "second", "common", "second", "common")], src)
+            plain = self._run_value_counts_cli(src, "--format", "table", "--top", "2")
+            self.assertEqual(plain.returncode, 0, plain.stderr)
+            self.assertEqual(plain.stderr, b"")
+            self.assertEqual(plain.stdout.splitlines(), [
+                b"value  | count",
+                b"common |     3",
+                b"second |     2",
+            ])
+            percent = self._run_value_counts_cli(
+                src, "--format", "table", "--top", "2", "--percentages")
+            self.assertEqual(percent.returncode, 0, percent.stderr)
+            self.assertEqual(percent.stderr, b"")
+            self.assertEqual(percent.stdout.splitlines(), [
+                b"value  | count | percentage",
+                b"common |     3 |     50.00%",
+                b"second |     2 |     33.33%",
+            ])
+
+    def test_value_counts_cli_table_preserves_ties_and_escapes_values(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "in.json"
+            values = ("", None, "a\nb", "two|words", "café", "  lead", "x\ty")
+            write_json([{"status": value} for value in values], src)
+            result = self._run_value_counts_cli(src, "--format", "table")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stderr, b"")
+            lines = result.stdout.decode("ascii").splitlines()
+            self.assertEqual(len(lines), len(values) + 1)
+            self.assertEqual(len({len(line) for line in lines}), 1)
+            self.assertEqual([line.rsplit(" | ", 1)[0].rstrip() for line in lines[1:]], [
+                '""', "None", '"a\\nb"', '"two|words"', '"caf\\u00e9"',
+                '"  lead"', '"x\\ty"',
+            ])
+            self.assertTrue(all(line.rsplit(" | ", 1)[1] == "    1"
+                                for line in lines[1:]))
+
+    def test_value_counts_cli_table_empty_and_top_zero(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "in.json"
+            for rows, options in (([], ()), ([{"status": "ok"}], ("--top", "0"))):
+                write_json(rows, src)
+                for flags, expected in (
+                    ((), b"value | count"),
+                    (("--percentages",), b"value | count | percentage"),
+                ):
+                    with self.subTest(rows=rows, flags=flags):
+                        result = self._run_value_counts_cli(src, "--format", "table",
+                                                            *options, *flags)
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        self.assertEqual(result.stderr, b"")
+                        self.assertEqual(result.stdout.splitlines(), [expected])
+
+    def test_value_counts_cli_rejects_unknown_format(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "in.json"
+            write_json([{"status": "ok"}], src)
+            result = self._run_value_counts_cli(src, "--format", "xml")
+            self.assertEqual(result.returncode, 2)
+            self.assertEqual(result.stdout, b"")
+            self.assertIn(b"invalid choice", result.stderr)
 
 
 if __name__ == "__main__":

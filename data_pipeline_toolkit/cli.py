@@ -69,10 +69,34 @@ def cmd_dedupe(args: argparse.Namespace) -> int:
     return 0
 
 
+def _print_value_counts_table(top: list[tuple[str, int]], total: int,
+                              percentages: bool) -> None:
+    table = [["value", "count"] + (["percentage"] if percentages else [])]
+    for value, count in top:
+        # Quote unusual values so each entry fits on one unambiguous ASCII line.
+        if (not value or not value.isascii() or not value.isprintable()
+                or value != value.strip()
+                or any(char in value for char in ('|', '"', "\\"))):
+            value = json.dumps(value)
+        cells = [value, str(count)]
+        if percentages:
+            cells.append(f"{round(100 * count / total, 2):.2f}%")
+        table.append(cells)
+    widths = [max(map(len, column)) for column in zip(*table)]
+    for cells in table:
+        print(" | ".join(
+            cell.ljust(width) if i == 0 else cell.rjust(width)
+            for i, (cell, width) in enumerate(zip(cells, widths))
+        ))
+
+
 def cmd_value_counts(args: argparse.Namespace) -> int:
     rows = _read(args.input)
     counts = Counter(str(r.get(args.column)) for r in rows)
     top = counts.most_common(args.top)
+    if args.format == "table":
+        _print_value_counts_table(top, len(rows), args.percentages)
+        return 0
     if args.percentages:
         # Use all input rows, not just the displayed top values.
         result = {value: {"count": count,
@@ -132,6 +156,8 @@ def build_parser() -> argparse.ArgumentParser:
                    help="maximum values to show, highest count first (default: 10)")
     p.add_argument("--percentages", action="store_true",
                    help="include percentage of all input rows alongside each count")
+    p.add_argument("--format", choices=("json", "table"), default="json",
+                   help="output format (default: json)")
     p.set_defaults(func=cmd_value_counts)
 
     p = sub.add_parser("load", help="load CSV/JSON rows into a SQLite table")
