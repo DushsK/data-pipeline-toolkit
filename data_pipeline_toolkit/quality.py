@@ -1,4 +1,4 @@
-"""Data-quality checks: nulls, duplicates, ranges, referential integrity.
+"""Data-quality checks: nulls, duplicates, ranges, integrity and freshness.
 
 Each check returns structured findings so a pipeline can log, report
 or fail on them. This mirrors the checks a data engineer runs after a
@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from collections import Counter
 from dataclasses import dataclass, field
+from datetime import date, datetime
 from typing import Any, Iterable, Mapping, Sequence
 
 
@@ -113,6 +114,86 @@ def check_row_count(rows: Sequence[Mapping[str, Any]], *, min_rows: int = 1
     return []
 
 
+def _calendar_date(value: Any) -> date | None:
+    if isinstance(value, datetime):
+        return value.date()
+    if isinstance(value, date):
+        return value
+    if isinstance(value, str):
+        try:
+            parsed = date.fromisoformat(value.strip())
+        except ValueError:
+            return None
+        # Keep the accepted format identical on Python 3.10 and later.
+        return parsed if parsed.isoformat() == value.strip() else None
+    return None
+
+
+def check_freshness(rows: Sequence[Mapping[str, Any]], column: str,
+                    *, max_age_days: int, as_of: date | datetime | str
+                    ) -> list[QualityFinding]:
+    """Check the newest date against an explicit as-of date.
+
+    Accept date/datetime objects (using their calendar date) or YYYY-MM-DD
+    strings. Ignore nulls, but report invalid/future dates and a missing
+    usable date rather than declaring the data fresh.
+    """
+    reference = _calendar_date(as_of)
+    if reference is None:
+        raise ValueError("as_of must be a date or YYYY-MM-DD string")
+    if (isinstance(max_age_days, bool) or not isinstance(max_age_days, int)
+            or max_age_days < 0):
+        raise ValueError("max_age_days must be a non-negative integer")
+
+    valid = []
+    invalid = 0
+    for row in rows:
+        value = row.get(column)
+        if _is_null(value):
+            continue
+        parsed = _calendar_date(value)
+        if parsed is None or parsed > reference:
+            invalid += 1
+        else:
+            valid.append(parsed)
+
+    findings = []
+    if invalid:
+        findings.append(QualityFinding(
+            "freshness", column,
+            f"{invalid} invalid or future date(s) as of {reference}", invalid))
+    if not valid:
+        findings.append(QualityFinding(
+            "freshness", column, f"no valid date as of {reference}", len(rows)))
+    else:
+        newest = max(valid)
+        age = (reference - newest).days
+        if age > max_age_days:
+            findings.append(QualityFinding(
+                "freshness", column,
+                f"newest date {newest} is {age} day(s) old; "
+                f"maximum allowed is {max_age_days} day(s)", len(valid)))
+    return findings
+
+
+def check_allowed_values(rows: Sequence[Mapping[str, Any]],
+                         allowed_values: Mapping[str, Iterable[Any]]
+                         ) -> list[QualityFinding]:
+    """Report each column's unexpected non-null values and their counts."""
+    findings = []
+    for col, allowed in allowed_values.items():
+        choices = list(allowed)
+        counts = Counter(repr(row.get(col)) for row in rows
+                         if not _is_null(row.get(col)) and row.get(col) not in choices)
+        if counts:
+            details = ", ".join(f"{value}: {count}" for value, count in sorted(counts.items()))
+            total = sum(counts.values())
+            findings.append(QualityFinding(
+                "allowed_values", col,
+                f"{total} unexpected value(s): {details}", total))
+    return findings
+
+
 def run_quality_checks(
     rows: Sequence[Mapping[str, Any]],
     *,
@@ -121,6 +202,9 @@ def run_quality_checks(
     ranges: Mapping[str, tuple[float | None, float | None]] | None = None,
     references: Mapping[str, Iterable[Any]] | None = None,
     min_rows: int = 1,
+    freshness: Mapping[str, int] | None = None,
+    as_of: date | datetime | str | None = None,
+    allowed_values: Mapping[str, Iterable[Any]] | None = None,
 ) -> QualityReport:
     """Run the standard battery of checks and return one report."""
     findings: list[QualityFinding] = []
@@ -132,4 +216,11 @@ def run_quality_checks(
         findings += check_ranges(rows, ranges)
     for col, ref in (references or {}).items():
         findings += check_referential(rows, col, ref)
+    if freshness:
+        if as_of is None:
+            raise ValueError("freshness checks require an explicit as_of date")
+        for col, max_age_days in freshness.items():
+            findings += check_freshness(rows, col, max_age_days=max_age_days, as_of=as_of)
+    if allowed_values:
+        findings += check_allowed_values(rows, allowed_values)
     return QualityReport(row_count=len(rows), findings=findings)
