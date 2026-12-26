@@ -1,0 +1,112 @@
+"""Command-line interface.
+
+Examples:
+    python -m data_pipeline_toolkit profile sample_data/orders.csv
+    python -m data_pipeline_toolkit convert in.csv out.json
+    python -m data_pipeline_toolkit dedupe in.csv out.csv --keys order_id
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from collections import Counter
+from pathlib import Path
+
+from .ingestion import read_csv, read_json, read_json_lines, write_csv, write_json
+from .transform import dedupe
+
+
+def _read(path: str) -> list[dict]:
+    suffix = Path(path).suffix.lower()
+    if suffix == ".csv":
+        return read_csv(path)
+    if suffix == ".json":
+        return read_json(path)
+    if suffix in (".ndjson", ".jsonl"):
+        return read_json_lines(path)
+    raise SystemExit(f"unsupported input format: {suffix}")
+
+
+def _write(rows: list[dict], path: str) -> None:
+    suffix = Path(path).suffix.lower()
+    if suffix == ".csv":
+        write_csv(rows, path)
+    elif suffix == ".json":
+        write_json(rows, path)
+    else:
+        raise SystemExit(f"unsupported output format: {suffix}")
+
+
+def cmd_profile(args: argparse.Namespace) -> int:
+    rows = _read(args.input)
+    columns = list(rows[0].keys()) if rows else []
+    print(f"rows: {len(rows)}")
+    print(f"columns: {len(columns)}")
+    for col in columns:
+        nulls = sum(1 for r in rows if r.get(col) in (None, ""))
+        distinct = len({str(r.get(col)) for r in rows})
+        print(f"  {col}: nulls={nulls} distinct={distinct}")
+    return 0
+
+
+def cmd_convert(args: argparse.Namespace) -> int:
+    rows = _read(args.input)
+    _write(rows, args.output)
+    print(f"converted {len(rows)} rows -> {args.output}")
+    return 0
+
+
+def cmd_dedupe(args: argparse.Namespace) -> int:
+    rows = _read(args.input)
+    keys = [k.strip() for k in args.keys.split(",")] if args.keys else None
+    result = dedupe(rows, keys, keep=args.keep)
+    _write(result, args.output)
+    print(f"dedupe: {len(rows)} -> {len(result)} rows -> {args.output}")
+    return 0
+
+
+def cmd_value_counts(args: argparse.Namespace) -> int:
+    rows = _read(args.input)
+    counts = Counter(str(r.get(args.column)) for r in rows)
+    print(json.dumps(dict(counts.most_common(args.top)), indent=2))
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="data-pipeline-toolkit",
+                                     description="ETL utility toolkit")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p = sub.add_parser("profile", help="show row/column/null/distinct stats")
+    p.add_argument("input")
+    p.set_defaults(func=cmd_profile)
+
+    p = sub.add_parser("convert", help="convert between CSV and JSON")
+    p.add_argument("input")
+    p.add_argument("output")
+    p.set_defaults(func=cmd_convert)
+
+    p = sub.add_parser("dedupe", help="remove duplicate rows")
+    p.add_argument("input")
+    p.add_argument("output")
+    p.add_argument("--keys", help="comma-separated key columns")
+    p.add_argument("--keep", choices=("first", "last"), default="first")
+    p.set_defaults(func=cmd_dedupe)
+
+    p = sub.add_parser("value-counts", help="count values in a column")
+    p.add_argument("input")
+    p.add_argument("column")
+    p.add_argument("--top", type=int, default=10)
+    p.set_defaults(func=cmd_value_counts)
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    return args.func(args)
+
+
+if __name__ == "__main__":  # pragma: no cover
+    sys.exit(main())
