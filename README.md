@@ -24,7 +24,8 @@ reporting), reimplemented in plain Python.
   reference set, and minimum row-count checks, returned as one report.
 - **Transformations** (`transform.py`) — dedupe (keep first/last),
   type casting with raise-or-null error modes, multi-format date
-  parsing, column renaming, filtering, derived columns, trimming.
+  parsing, column renaming, filtering, derived columns, trimming,
+  and group-by aggregation (sum/count/avg/min/max).
 - **SQL builder** (`sql_builder.py`) — parameterised SELECT/INSERT
   generation with validated, quoted identifiers (values are always
   bind parameters, never interpolated), plus a Snowflake-style MERGE
@@ -32,14 +33,22 @@ reporting), reimplemented in plain Python.
 - **Watermarks** (`watermark.py`) — JSON-backed per-source watermark
   store and a helper to filter only rows newer than the last load,
   for incremental ETL.
+- **SQLite load target** (`sqlite_target.py`) — creates a table from
+  a schema (or inferred types), inserts rows, upserts by primary key
+  (`ON CONFLICT ... DO UPDATE`, the local equivalent of a warehouse
+  MERGE), and writes rows that fail validation to a reject CSV with
+  the reason instead of aborting the load. Returns inserted /
+  updated / rejected counts.
 - **Pipeline runner** (`pipeline.py`) — chains named transformation
   steps, records row counts and timing per step, then runs schema
-  validation and quality checks and reports success/failure.
+  validation and quality checks, can load the result into SQLite,
+  and reports success/failure.
 - **Config & logging** (`config.py`) — layered config
   (defaults < JSON file < `DPT_` environment variables) and a
   consistently formatted logger.
-- **CLI** (`cli.py`) — `profile`, `convert`, `dedupe` and
-  `value-counts` commands over CSV/JSON files.
+- **CLI** (`cli.py`) — `profile`, `convert`, `dedupe`,
+  `value-counts` and `load` (into SQLite, with optional upsert key
+  and reject file) commands over CSV/JSON files.
 
 Only the Python standard library is used (Python 3.10+), so it runs
 anywhere without installing dependencies.
@@ -57,6 +66,7 @@ data-pipeline-toolkit/
 │   ├── pipeline.py
 │   ├── quality.py
 │   ├── schema.py
+│   ├── sqlite_target.py
 │   ├── sql_builder.py
 │   ├── transform.py
 │   └── watermark.py
@@ -66,7 +76,8 @@ data-pipeline-toolkit/
 │   ├── orders.csv           # includes a duplicate + a missing amount
 │   └── customers.json
 ├── tests/
-│   └── test_toolkit.py
+│   ├── test_toolkit.py
+│   └── test_sqlite_target.py
 ├── pyproject.toml
 ├── LICENSE
 └── README.md
@@ -97,6 +108,7 @@ python3 -m data_pipeline_toolkit profile sample_data/orders.csv
 python3 -m data_pipeline_toolkit convert sample_data/orders.csv orders.json
 python3 -m data_pipeline_toolkit dedupe sample_data/orders.csv clean.csv --keys order_id
 python3 -m data_pipeline_toolkit value-counts sample_data/orders.csv status
+python3 -m data_pipeline_toolkit load sample_data/orders.csv app.db orders --primary-key order_id --rejects rejects.csv
 ```
 
 Use it as a library:
@@ -118,9 +130,9 @@ print(result.summary())
 
 ## Roadmap
 
-- [ ] SQLite load target (create table from schema, insert, upsert)
-- [ ] Reject-file output: rows that fail validation written separately
-- [ ] Aggregation helpers (group-by sum/count/average)
+- [x] SQLite load target (create table from schema, insert, upsert)
+- [x] Reject-file output: rows that fail validation written separately
+- [x] Aggregation helpers (group-by sum/count/average)
 - [ ] Config-driven pipeline definition from a JSON file
 - [ ] Optional pandas adapter for larger files
 
