@@ -14,6 +14,7 @@ from typing import Any, Callable, Mapping, Sequence
 from .config import get_logger
 from .quality import QualityReport, run_quality_checks
 from .schema import Schema, ValidationError, validate_rows
+from .sqlite_target import LoadResult, load_rows
 
 Row = dict[str, Any]
 Step = Callable[[list[Row]], list[Row]]
@@ -33,6 +34,7 @@ class PipelineResult:
     steps: list[StepResult] = field(default_factory=list)
     validation_errors: list[ValidationError] = field(default_factory=list)
     quality_report: QualityReport | None = None
+    load_result: LoadResult | None = None
 
     @property
     def succeeded(self) -> bool:
@@ -50,6 +52,8 @@ class PipelineResult:
         lines.append(f"  validation errors: {len(self.validation_errors)}")
         if self.quality_report is not None:
             lines.append("  quality: " + self.quality_report.summary().replace("\n", "\n  "))
+        if self.load_result is not None:
+            lines.append(f"  load: {self.load_result.summary()}")
         lines.append(f"  result: {'SUCCESS' if self.succeeded else 'FAILED'}")
         return "\n".join(lines)
 
@@ -62,6 +66,7 @@ class Pipeline:
         self._steps: list[tuple[str, Step]] = []
         self._schema: Schema | None = None
         self._quality_kwargs: dict[str, Any] = {}
+        self._load_kwargs: dict[str, Any] | None = None
         self._logger = get_logger(f"pipeline.{name}")
 
     def add_step(self, name: str, func: Step) -> "Pipeline":
@@ -74,6 +79,16 @@ class Pipeline:
 
     def with_quality_checks(self, **kwargs: Any) -> "Pipeline":
         self._quality_kwargs = kwargs
+        return self
+
+    def load_to_sqlite(self, db_path: str, table: str, **kwargs: Any) -> "Pipeline":
+        """After the steps, load rows into SQLite (see sqlite_target).
+
+        Extra kwargs (``primary_key``, ``reject_path``) are passed to
+        :func:`load_rows`; the pipeline schema is used for validation
+        unless ``schema`` is given explicitly.
+        """
+        self._load_kwargs = {"db_path": db_path, "table": table, **kwargs}
         return self
 
     def run(self, rows: Sequence[Mapping[str, Any]]) -> PipelineResult:
@@ -92,6 +107,10 @@ class Pipeline:
             result.validation_errors = validate_rows(current, self._schema)
         if self._quality_kwargs:
             result.quality_report = run_quality_checks(current, **self._quality_kwargs)
+        if self._load_kwargs is not None:
+            load_kwargs = dict(self._load_kwargs)
+            load_kwargs.setdefault("schema", self._schema)
+            result.load_result = load_rows(rows=current, **load_kwargs)
         self._logger.info("finished %s: %s", self.name,
                           "SUCCESS" if result.succeeded else "FAILED")
         return result

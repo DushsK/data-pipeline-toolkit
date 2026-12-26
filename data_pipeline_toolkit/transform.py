@@ -132,3 +132,56 @@ def trim_strings(rows: Sequence[Mapping[str, Any]]) -> list[Row]:
     """Strip surrounding whitespace from every string value."""
     return [{k: (v.strip() if isinstance(v, str) else v) for k, v in row.items()}
             for row in rows]
+
+
+_AGGREGATIONS = ("sum", "count", "avg", "min", "max")
+
+
+def group_by_aggregate(rows: Sequence[Mapping[str, Any]],
+                       group_columns: Sequence[str],
+                       aggregations: Mapping[str, str]) -> list[Row]:
+    """Group rows and aggregate, like SQL ``GROUP BY``.
+
+    ``aggregations`` maps a column to one of ``sum``/``count``/``avg``/
+    ``min``/``max``; output columns are named ``<column>_<agg>`` (for
+    ``count`` the column may be ``"*"`` to count rows, output ``count``).
+    Null/non-numeric values are skipped for sum/avg/min/max; a group
+    with no usable values gets ``None`` (``0`` for sum). Groups appear
+    in first-seen order.
+    """
+    for col, agg in aggregations.items():
+        if agg not in _AGGREGATIONS:
+            raise ValueError(
+                f"unknown aggregation {agg!r}; expected one of {_AGGREGATIONS}")
+    groups: dict[tuple, list[Mapping[str, Any]]] = {}
+    order: list[tuple] = []
+    for row in rows:
+        key = tuple(row.get(c) for c in group_columns)
+        if key not in groups:
+            groups[key] = []
+            order.append(key)
+        groups[key].append(row)
+    out: list[Row] = []
+    for key in order:
+        members = groups[key]
+        result: Row = dict(zip(group_columns, key))
+        for col, agg in aggregations.items():
+            name = "count" if col == "*" else f"{col}_{agg}"
+            if agg == "count":
+                result[name] = (len(members) if col == "*"
+                                else sum(1 for r in members
+                                         if r.get(col) is not None))
+                continue
+            values = [r[col] for r in members
+                      if isinstance(r.get(col), (int, float))
+                      and not isinstance(r.get(col), bool)]
+            if agg == "sum":
+                result[name] = sum(values) if values else 0
+            elif agg == "avg":
+                result[name] = sum(values) / len(values) if values else None
+            elif agg == "min":
+                result[name] = min(values) if values else None
+            else:  # max
+                result[name] = max(values) if values else None
+        out.append(result)
+    return out

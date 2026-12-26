@@ -4,6 +4,7 @@ Examples:
     python -m data_pipeline_toolkit profile sample_data/orders.csv
     python -m data_pipeline_toolkit convert in.csv out.json
     python -m data_pipeline_toolkit dedupe in.csv out.csv --keys order_id
+    python -m data_pipeline_toolkit load in.csv app.db orders --primary-key order_id
 """
 
 from __future__ import annotations
@@ -15,6 +16,7 @@ from collections import Counter
 from pathlib import Path
 
 from .ingestion import read_csv, read_json, read_json_lines, write_csv, write_json
+from .sqlite_target import load_rows
 from .transform import dedupe
 
 
@@ -74,6 +76,16 @@ def cmd_value_counts(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_load(args: argparse.Namespace) -> int:
+    rows = _read(args.input)
+    keys = ([k.strip() for k in args.primary_key.split(",")]
+            if args.primary_key else None)
+    result = load_rows(args.db, args.table, rows,
+                       primary_key=keys, reject_path=args.rejects)
+    print(f"load {args.input} -> {args.db}.{args.table}: {result.summary()}")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="data-pipeline-toolkit",
                                      description="ETL utility toolkit")
@@ -100,6 +112,15 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("column")
     p.add_argument("--top", type=int, default=10)
     p.set_defaults(func=cmd_value_counts)
+
+    p = sub.add_parser("load", help="load CSV/JSON rows into a SQLite table")
+    p.add_argument("input")
+    p.add_argument("db", help="SQLite database file")
+    p.add_argument("table")
+    p.add_argument("--primary-key",
+                   help="comma-separated key columns; enables upsert")
+    p.add_argument("--rejects", help="CSV path for rejected rows")
+    p.set_defaults(func=cmd_load)
     return parser
 
 

@@ -8,19 +8,23 @@ checks, transformations, SQL building, and incremental-load tracking.
 from .ingestion import read_csv, read_json, read_json_lines, write_csv, write_json
 from .schema import Column, Schema, ValidationError, validate_rows
 from .quality import QualityReport, run_quality_checks
-from .transform import dedupe, cast_types, parse_dates, rename_columns, filter_rows
+from .transform import (dedupe, cast_types, parse_dates, rename_columns,
+                        filter_rows, group_by_aggregate)
 from .sql_builder import SelectQuery, build_insert, quote_identifier
 from .watermark import WatermarkStore
+from .sqlite_target import LoadResult, create_table, load_rows, write_rejects
 from .pipeline import Pipeline, PipelineResult
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 
 __all__ = [
     "read_csv", "read_json", "read_json_lines", "write_csv", "write_json",
     "Column", "Schema", "ValidationError", "validate_rows",
     "QualityReport", "run_quality_checks",
     "dedupe", "cast_types", "parse_dates", "rename_columns", "filter_rows",
+    "group_by_aggregate",
     "SelectQuery", "build_insert", "quote_identifier",
-    "WatermarkStore", "Pipeline", "PipelineResult",
+    "WatermarkStore", "LoadResult", "create_table", "load_rows", "write_rejects",
+    "Pipeline", "PipelineResult",
     "__version__",
 ]
