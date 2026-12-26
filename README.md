@@ -1,0 +1,129 @@
+# Data Pipeline Toolkit
+
+A personal Python ETL utility library by **Vivek Bhamboo**, started in
+**December 2026**. It packages the small, reusable pieces of data
+engineering work — ingestion, schema validation, data-quality checks,
+transformations, safe SQL generation, and incremental-load tracking —
+into one dependency-free package.
+
+All code here is original and written for this project. It does not
+contain any employer code or data. The design is informed by ETL
+concepts from tools such as Informatica and warehouse platforms such
+as Snowflake (staging, merge/upsert loads, watermarks, reject
+reporting), reimplemented in plain Python.
+
+## What it does
+
+- **Ingestion** (`ingestion.py`) — read/write CSV, JSON and JSON-lines
+  files as lists of dicts, without silently converting types.
+- **Schema validation** (`schema.py`) — declarative columns with type,
+  nullability, uniqueness, range, allowed-value and regex-pattern
+  checks; collects every problem instead of failing on the first.
+- **Data quality** (`quality.py`) — null checks, duplicate-key checks,
+  numeric range checks, referential-integrity checks against a
+  reference set, and minimum row-count checks, returned as one report.
+- **Transformations** (`transform.py`) — dedupe (keep first/last),
+  type casting with raise-or-null error modes, multi-format date
+  parsing, column renaming, filtering, derived columns, trimming.
+- **SQL builder** (`sql_builder.py`) — parameterised SELECT/INSERT
+  generation with validated, quoted identifiers (values are always
+  bind parameters, never interpolated), plus a Snowflake-style MERGE
+  template for upsert loads.
+- **Watermarks** (`watermark.py`) — JSON-backed per-source watermark
+  store and a helper to filter only rows newer than the last load,
+  for incremental ETL.
+- **Pipeline runner** (`pipeline.py`) — chains named transformation
+  steps, records row counts and timing per step, then runs schema
+  validation and quality checks and reports success/failure.
+- **Config & logging** (`config.py`) — layered config
+  (defaults < JSON file < `DPT_` environment variables) and a
+  consistently formatted logger.
+- **CLI** (`cli.py`) — `profile`, `convert`, `dedupe` and
+  `value-counts` commands over CSV/JSON files.
+
+Only the Python standard library is used (Python 3.10+), so it runs
+anywhere without installing dependencies.
+
+## Project structure
+
+```
+data-pipeline-toolkit/
+├── data_pipeline_toolkit/   # the package
+│   ├── __init__.py
+│   ├── __main__.py          # python -m data_pipeline_toolkit
+│   ├── cli.py
+│   ├── config.py
+│   ├── ingestion.py
+│   ├── pipeline.py
+│   ├── quality.py
+│   ├── schema.py
+│   ├── sql_builder.py
+│   ├── transform.py
+│   └── watermark.py
+├── examples/
+│   └── demo_pipeline.py     # runnable end-to-end demo
+├── sample_data/
+│   ├── orders.csv           # includes a duplicate + a missing amount
+│   └── customers.json
+├── tests/
+│   └── test_toolkit.py
+├── pyproject.toml
+├── LICENSE
+└── README.md
+```
+
+## How to run
+
+Run the demo pipeline (cleans the sample orders file, validates it,
+runs quality checks including a referential check against the sample
+customers, and writes `examples/output/orders_clean.csv`):
+
+```bash
+python3 examples/demo_pipeline.py
+```
+
+Run the tests:
+
+```bash
+python3 -m unittest discover -s tests -v
+# or, if pytest is installed:
+python3 -m pytest tests/
+```
+
+Use the CLI:
+
+```bash
+python3 -m data_pipeline_toolkit profile sample_data/orders.csv
+python3 -m data_pipeline_toolkit convert sample_data/orders.csv orders.json
+python3 -m data_pipeline_toolkit dedupe sample_data/orders.csv clean.csv --keys order_id
+python3 -m data_pipeline_toolkit value-counts sample_data/orders.csv status
+```
+
+Use it as a library:
+
+```python
+from data_pipeline_toolkit import Pipeline, Schema, Column, read_csv, cast_types, dedupe
+
+rows = read_csv("sample_data/orders.csv")
+result = (
+    Pipeline("orders")
+    .add_step("cast", lambda r: cast_types(r, {"order_id": "int", "amount": "float"}, on_error="null"))
+    .add_step("dedupe", lambda r: dedupe(r, ["order_id"], keep="last"))
+    .with_schema(Schema([Column("order_id", "int", nullable=False, unique=True)]))
+    .with_quality_checks(key_columns=["order_id"], ranges={"amount": (0, 100000)})
+    .run(rows)
+)
+print(result.summary())
+```
+
+## Roadmap
+
+- [ ] SQLite load target (create table from schema, insert, upsert)
+- [ ] Reject-file output: rows that fail validation written separately
+- [ ] Aggregation helpers (group-by sum/count/average)
+- [ ] Config-driven pipeline definition from a JSON file
+- [ ] Optional pandas adapter for larger files
+
+## License
+
+MIT — see [LICENSE](LICENSE).
