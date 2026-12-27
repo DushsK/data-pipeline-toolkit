@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import csv
 import sqlite3
+from contextlib import closing
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from pathlib import Path
@@ -145,7 +146,8 @@ def load_rows(db_path: str | Path, table: str,
               rows: Sequence[Mapping[str, Any]],
               *, schema: Schema | None = None,
               primary_key: str | Sequence[str] | None = None,
-              reject_path: str | Path | None = None) -> LoadResult:
+              reject_path: str | Path | None = None,
+              dry_run: bool = False) -> LoadResult:
     """Load ``rows`` into a SQLite table, rejecting invalid rows.
 
     - Creates the table if needed (types from ``schema`` or inferred).
@@ -154,6 +156,8 @@ def load_rows(db_path: str | Path, table: str,
     - With ``primary_key``, existing keys are updated (upsert) and new
       keys inserted; counts distinguish the two. Without a primary
       key every good row is a plain insert.
+    - With ``dry_run``, runs the load on an in-memory snapshot and skips
+      writing the reject file.
     """
     logger = get_logger("sqlite_target")
     rows = [dict(r) for r in rows]
@@ -172,13 +176,17 @@ def load_rows(db_path: str | Path, table: str,
             reasons = ["; ".join(bad[i]) for i in sorted(bad)]
             result.rejected = len(rejected)
             result.reject_reasons = reasons
-            if reject_path is not None:
+            if reject_path is not None and not dry_run:
                 result.reject_path = str(write_rejects(rejected, reasons,
                                                        reject_path))
 
     pk = [primary_key] if isinstance(primary_key, str) else list(primary_key or [])
-    conn = sqlite3.connect(str(db_path))
+    conn = sqlite3.connect(":memory:" if dry_run else str(db_path))
     try:
+        if dry_run and Path(db_path).exists():
+            db_uri = Path(db_path).resolve().as_uri() + "?mode=ro"
+            with closing(sqlite3.connect(db_uri, uri=True)) as source:
+                source.backup(conn)
         columns = create_table(conn, table, good or rows,
                                schema=schema, primary_key=pk or None)
         if good:
@@ -222,5 +230,6 @@ def load_rows(db_path: str | Path, table: str,
         conn.commit()
     finally:
         conn.close()
-    logger.info("loaded into %s.%s: %s", db_path, table, result.summary())
+    if not dry_run:
+        logger.info("loaded into %s.%s: %s", db_path, table, result.summary())
     return result

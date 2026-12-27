@@ -16,6 +16,7 @@ from collections import Counter
 from pathlib import Path
 
 from .ingestion import read_csv, read_json, read_json_lines, write_csv, write_json
+from .schema import Column, Schema
 from .sqlite_target import load_rows
 from .transform import dedupe
 
@@ -108,13 +109,25 @@ def cmd_value_counts(args: argparse.Namespace) -> int:
     return 0
 
 
+def _read_load_schema(path: str) -> Schema:
+    try:
+        columns = json.loads(Path(path).read_text(encoding="utf-8"))
+        if not isinstance(columns, list) or not columns:
+            raise ValueError("expected a non-empty array of column definitions")
+        return Schema([Column(**column) for column in columns])
+    except (OSError, ValueError, TypeError) as exc:
+        raise SystemExit(f"invalid load schema {path}: {exc}") from exc
+
+
 def cmd_load(args: argparse.Namespace) -> int:
     rows = _read(args.input)
     keys = ([k.strip() for k in args.primary_key.split(",")]
             if args.primary_key else None)
-    result = load_rows(args.db, args.table, rows,
-                       primary_key=keys, reject_path=args.rejects)
-    print(f"load {args.input} -> {args.db}.{args.table}: {result.summary()}")
+    schema = _read_load_schema(args.schema) if args.schema else None
+    result = load_rows(args.db, args.table, rows, schema=schema, primary_key=keys,
+                       reject_path=args.rejects, dry_run=args.dry_run)
+    action = "dry run" if args.dry_run else "load"
+    print(f"{action} {args.input} -> {args.db}.{args.table}: {result.summary()}")
     return 0
 
 
@@ -167,6 +180,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--primary-key",
                    help="comma-separated key columns; enables upsert")
     p.add_argument("--rejects", help="CSV path for rejected rows")
+    p.add_argument("--schema", help="JSON file containing an array of column definitions")
+    p.add_argument("--dry-run", action="store_true",
+                   help="preview load counts without writing the database or reject CSV")
     p.set_defaults(func=cmd_load)
     return parser
 
