@@ -138,6 +138,16 @@ python3 -m data_pipeline_toolkit value-counts sample_data/orders.csv status --to
 python3 -m data_pipeline_toolkit load sample_data/orders.csv app.db orders --primary-key order_id --rejects rejects.csv
 ```
 
+Preview a load by adding `--dry-run`. It reports the inserted, updated
+and rejected counts using an in-memory snapshot of the target database
+when it exists. It leaves the target database and reject CSV unchanged.
+The snapshot requires memory proportional to the database size.
+
+With `--schema columns.json`, both preview and regular loads validate input
+against a JSON array of `Column` definitions, for example
+`[{"name": "order_id", "type": "int", "nullable": false}]`.
+Use JSON input for typed values: CSV cells are read as strings.
+
 `value-counts` prints a JSON object in descending count order (ties keep
 their first-seen order). By default it shows up to 10 values with integer
 counts; use `--top N` to change the limit (0 shows an empty object).

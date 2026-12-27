@@ -4,10 +4,13 @@ Run: python3 -m unittest discover -s tests -v
 """
 
 import csv
+import io
+import json
 import sqlite3
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -121,6 +124,44 @@ class TestSqliteTarget(unittest.TestCase):
         self.assertEqual(rc, 0)
         self.assertEqual(self.fetch("SELECT customer FROM orders"),
                          [("Asha",)])
+
+    def test_cli_dry_run_validates_without_creating_outputs(self):
+        src = self.dir / "in.json"
+        src.write_text(json.dumps(ROWS + [dict(ROWS[0], order_id=4, amount=-1)]),
+                       encoding="utf-8")
+        schema_file = self.dir / "schema.json"
+        schema_file.write_text(json.dumps([
+            {"name": "order_id", "type": "int"},
+            {"name": "customer", "type": "str"},
+            {"name": "amount", "type": "float", "min_value": 0},
+        ]), encoding="utf-8")
+        rejects = self.dir / "output" / "rejects.csv"
+        out = io.StringIO()
+        with redirect_stdout(out):
+            self.assertEqual(cli_main([
+                "load", str(src), str(self.db), "orders", "--schema", str(schema_file),
+                "--rejects", str(rejects), "--dry-run",
+            ]), 0)
+        self.assertIn("inserted=3 updated=0 rejected=1", out.getvalue())
+        self.assertFalse(self.db.exists())
+        self.assertFalse(rejects.parent.exists())
+
+    def test_dry_run_matches_real_upsert_and_preserves_existing_outputs(self):
+        load_rows(self.db, "orders", ROWS, schema=SCHEMA, primary_key="order_id")
+        before = self.db.read_bytes()
+        rejects = self.dir / "rejects.csv"
+        rejects.write_bytes(b"existing reject report\n")
+        changed = [dict(ROWS[0], amount=600), dict(ROWS[1], order_id=4),
+                   dict(ROWS[2], order_id=5, amount=-1)]
+        result = load_rows(self.db, "orders", changed, schema=SCHEMA,
+                           primary_key="order_id", reject_path=rejects, dry_run=True)
+        self.assertEqual((result.inserted, result.updated, result.rejected), (1, 1, 1))
+        self.assertIsNone(result.reject_path)
+        self.assertEqual(self.db.read_bytes(), before)
+        self.assertEqual(rejects.read_bytes(), b"existing reject report\n")
+        real = load_rows(self.db, "orders", changed, schema=SCHEMA,
+                         primary_key="order_id")
+        self.assertEqual(result, real)
 
 
 class TestGroupByAggregate(unittest.TestCase):
