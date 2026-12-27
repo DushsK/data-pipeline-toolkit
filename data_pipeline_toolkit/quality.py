@@ -72,6 +72,28 @@ def check_duplicates(rows: Sequence[Mapping[str, Any]], key_columns: Sequence[st
         f"{len(dupes)} duplicated key(s), {extra} extra row(s)", extra)]
 
 
+def check_unique(rows: Sequence[Mapping[str, Any]], columns: Sequence[str]
+                ) -> list[QualityFinding]:
+    """Report each repeated complete key combination and its occurrence count.
+
+    As in a SQL-like unique constraint, missing, None or blank components
+    are ignored. Use check_nulls to require completeness. Like
+    check_duplicates, key values must be hashable.
+    """
+    if not columns:
+        return []
+    counts: Counter[tuple[Any, ...]] = Counter()
+    for row in rows:
+        key = tuple(row.get(col) for col in columns)
+        if not any(_is_null(value) for value in key):
+            counts[key] += 1
+    return [
+        QualityFinding("unique", ",".join(columns),
+                       f"key {key!r} occurs {count} times", count)
+        for key, count in counts.items() if count > 1
+    ]
+
+
 def check_ranges(rows: Sequence[Mapping[str, Any]],
                  ranges: Mapping[str, tuple[float | None, float | None]]
                  ) -> list[QualityFinding]:
@@ -199,6 +221,7 @@ def run_quality_checks(
     *,
     not_null_columns: Iterable[str] = (),
     key_columns: Sequence[str] = (),
+    unique_columns: Sequence[str] = (),
     ranges: Mapping[str, tuple[float | None, float | None]] | None = None,
     references: Mapping[str, Iterable[Any]] | None = None,
     min_rows: int = 1,
@@ -212,6 +235,8 @@ def run_quality_checks(
     findings += check_nulls(rows, not_null_columns)
     if key_columns:
         findings += check_duplicates(rows, key_columns)
+    if unique_columns:
+        findings += check_unique(rows, unique_columns)
     if ranges:
         findings += check_ranges(rows, ranges)
     for col, ref in (references or {}).items():

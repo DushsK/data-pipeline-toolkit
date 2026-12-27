@@ -7,7 +7,7 @@ checks, transformations, SQL building, and incremental-load tracking.
 
 from .ingestion import read_csv, read_json, read_json_lines, write_csv, write_json
 from .schema import Column, Schema, ValidationError, validate_rows
-from .quality import QualityReport, run_quality_checks
+from .quality import QualityReport, check_unique, run_quality_checks
 from .transform import (dedupe, cast_types, parse_dates, rename_columns,
                         filter_rows, group_by_aggregate)
 from .sql_builder import SelectQuery, build_insert, quote_identifier
@@ -22,7 +22,7 @@ __version__ = "0.2.0"
 __all__ = [
     "read_csv", "read_json", "read_json_lines", "write_csv", "write_json",
     "Column", "Schema", "ValidationError", "validate_rows",
-    "QualityReport", "run_quality_checks",
+    "QualityReport", "check_unique", "run_quality_checks",
     "dedupe", "cast_types", "parse_dates", "rename_columns", "filter_rows",
     "group_by_aggregate",
     "SelectQuery", "build_insert", "quote_identifier",

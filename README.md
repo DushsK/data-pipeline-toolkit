@@ -121,6 +121,21 @@ unexpected values with their occurrence counts. Both checks ignore
 null/blank values; use `not_null_columns` to enforce completeness.
 The same options work with `Pipeline.with_quality_checks(...)`.
 
+The `unique_columns` option checks a single column or a composite key,
+reporting each repeated complete key with its total occurrence count
+(in first-seen order). Missing, `None`, empty and whitespace-only key
+components are ignored; combine with `not_null_columns` if completeness
+is also required. Key values must be hashable, as with `key_columns`.
+The existing aggregate duplicate check (`key_columns`) is unchanged.
+You can also import `check_unique` directly for its list of findings.
+
+```python
+rows = [{"region": "W", "order": 1}, {"region": "W", "order": 1},
+        {"region": "E", "order": 1}, {"region": "W", "order": None}]
+report = run_quality_checks(rows, unique_columns=["region", "order"])
+print(report.findings[0].count)  # 2
+```
+
 Run the tests:
 
 ```bash
