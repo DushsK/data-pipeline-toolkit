@@ -239,6 +239,38 @@ fields raise `ValueError` when loading the configuration. No Python code
 from the configuration is evaluated. The returned `Pipeline` can also
 be chained with `.with_schema()`, `.with_quality_checks()` or
 `.load_to_sqlite()` like a manually constructed pipeline.
+### Infer column types from a sample
+
+```python
+from data_pipeline_toolkit import infer_schema
+
+rows = [{"id": "1", "amount": "2.5", "active": "true", "day": "2026-12-28"},
+        {"id": "2", "amount": "", "active": "false", "day": None}]
+print(infer_schema(rows))
+# {'id': 'int', 'amount': 'float', 'active': 'bool', 'day': 'date'}
+```
+
+`infer_schema` returns a column-to-type dictionary in first-seen column
+order and consumes the supplied iterable once. It examines all supplied
+rows; pass a sample yourself when working with a large feed. Missing keys,
+`None`, and blank strings are ignored when choosing types. Entirely empty
+columns default to `str`; an empty input returns `{}`.
+
+Native booleans, integers, finite floats and date/datetime objects retain
+their corresponding type. Strings are stripped for inference and recognize
+signed integers, finite decimal/scientific numbers, case-insensitive
+`true/false`, `yes/no`, `y/n`, and valid `YYYY-MM-DD` dates. Numeric `0`/`1`
+are integers. Integers mixed with floats become `float`; other mixed types,
+unsupported values, and nonfinite numbers fall back to `str`. Integer-like
+identifiers (including leading zeros) are inferred as integers; override the
+suggestion to `str` when formatting matters.
+
+These are suggestions, not conversions or validation constraints. Input
+rows remain unchanged. Use `cast_types` for numeric/boolean columns and
+`parse_dates` for date columns before validating against a `Schema` built
+from the suggested `Column` types. A sample may miss values seen later;
+review the inferred types for your data before enforcing them.
+
 ### Schema validation errors
 
 `validate_rows` checks every row and collects all problems instead of stopping at the first error:
