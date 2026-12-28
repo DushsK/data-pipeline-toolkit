@@ -8,6 +8,7 @@ reject report should behave.
 
 from __future__ import annotations
 
+import math
 import re
 from dataclasses import dataclass, field
 from datetime import date, datetime
@@ -117,3 +118,67 @@ def validate_rows(rows: Iterable[Mapping[str, Any]], schema: Schema) -> list[Val
                     errors.append(ValidationError(idx, col.name, f"duplicate value {value!r} for unique column"))
                 bucket.add(value)
     return errors
+
+
+def _sample_type(value: Any) -> str:
+    """Classify one non-null sample without converting the stored value."""
+    if isinstance(value, bool):
+        return "bool"
+    if isinstance(value, int):
+        return "int"
+    if isinstance(value, float):
+        return "float" if math.isfinite(value) else "str"
+    if isinstance(value, (date, datetime)):
+        return "date"
+    if isinstance(value, str):
+        text = value.strip()
+        if text.lower() in {"true", "false", "yes", "no", "y", "n"}:
+            return "bool"
+        if re.fullmatch(r"[+-]?[0-9]+", text):
+            return "int"
+        if re.fullmatch(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?", text):
+            try:
+                if math.isfinite(float(text)):
+                    return "float"
+            except (ValueError, OverflowError):
+                pass
+        if re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", text):
+            try:
+                date.fromisoformat(text)
+                return "date"
+            except ValueError:
+                pass
+    return "str"
+
+
+def infer_schema(rows: Iterable[Mapping[str, Any]]) -> dict[str, str]:
+    """Suggest column types from sample rows, preserving first-seen column order.
+
+    Missing keys, None and blank strings provide no type evidence. Entirely
+    empty columns default to str. Integers and floats combine as float; other
+    mixed types default to str. Booleans are distinct from numbers. Strings
+    recognize signed integers, finite decimal/scientific numbers, boolean
+    words (true/false, yes/no, y/n, case-insensitive), and valid YYYY-MM-DD
+    dates. Numeric 0/1 remain integers. Native date/datetime values are dates;
+    unsupported objects and nonfinite numbers default to str.
+
+    The result uses Column's type names but is advisory: no values are cast,
+    no constraints are inferred, and only the supplied sample is examined.
+    Cast numeric/boolean CSV columns with cast_types and dates with parse_dates
+    before validating them against a Schema built from these suggestions.
+    """
+    inferred: dict[str, str | None] = {}
+    for row in rows:
+        for name, value in row.items():
+            inferred.setdefault(name, None)
+            if _is_null(value):
+                continue
+            candidate = _sample_type(value)
+            previous = inferred[name]
+            if previous is None or previous == candidate:
+                inferred[name] = candidate
+            elif {previous, candidate} <= {"int", "float"}:
+                inferred[name] = "float"
+            else:
+                inferred[name] = "str"
+    return {name: kind or "str" for name, kind in inferred.items()}
